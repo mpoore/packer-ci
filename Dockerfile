@@ -42,7 +42,7 @@ FROM base AS packer
 # --speed-limit/-time  abort an attempt only if it stalls (<1 KB/s for 60s),
 #                      rather than a hard per-attempt time cap that kills
 #                      slow-but-progressing downloads of larger plugins
-ENV CURL_OPTS="-fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 --retry 10 --retry-delay 10 --retry-all-errors"
+ENV CURL_OPTS="-fsSLv --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors"
 
 # Install Packer, verifying the zip against HashiCorp's published SHA256SUMS
 RUN <<"EOF"

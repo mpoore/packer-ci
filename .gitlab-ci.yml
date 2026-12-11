@@ -13,10 +13,6 @@ variables:
 stages:
   - build
 
-# RUNNER_IMAGE_MIRROR is an optional prefix (include the trailing slash, e.g.
-# "myregistry.example.com/dockerhub/") pointing at a pull-through cache for
-# the docker:latest/docker:dind images the job itself runs on. Leave unset to
-# pull them from Docker Hub as normal.
 default:
   image: docker:latest
   services:

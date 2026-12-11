@@ -34,31 +34,58 @@ EOF
 ADD VERSION .
 ADD PLUGINS .
 
-# Install Packer
 FROM base AS packer
-ADD https://releases.hashicorp.com/packer/$VERSION/packer_${VERSION}_${TARGETOS}_${TARGETARCH}.zip ./
-RUN unzip -o packer_${VERSION}_${TARGETOS}_${TARGETARCH}.zip -d /usr/local/bin
+
+# Shared curl options for all downloads below:
+# --retry-all-errors   retry on any failure (connection resets, partial
+#                      transfers, etc.), not just timeouts and 408/429/5xx
+# --speed-limit/-time  abort an attempt only if it stalls (<1 KB/s for 60s),
+#                      rather than a hard per-attempt time cap that kills
+#                      slow-but-progressing downloads of larger plugins
+ENV CURL_OPTS="-fsSL --connect-timeout 10 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 5 --retry-all-errors"
+
+# Install Packer, verifying the zip against HashiCorp's published SHA256SUMS
+RUN <<"EOF"
+set -e
+zip="packer_${VERSION}_${TARGETOS}_${TARGETARCH}.zip"
+echo "Fetching Packer ${VERSION} for ${TARGETOS}/${TARGETARCH}..."
+curl $CURL_OPTS -o "$zip" "https://releases.hashicorp.com/packer/${VERSION}/${zip}"
+curl $CURL_OPTS -o packer_SHA256SUMS "https://releases.hashicorp.com/packer/${VERSION}/packer_${VERSION}_SHA256SUMS"
+grep " ${zip}\$" packer_SHA256SUMS | sha256sum -c -
+unzip -o "$zip" -d /usr/local/bin
+rm -f "$zip" packer_SHA256SUMS
+EOF
 
 # Install Packer plugins directly from their source repositories. Packer 1.7+
 # no longer discovers plugin binaries from $PATH - they must be registered
 # under the namespaced plugins directory with a matching SHA256SUM file, which
 # `packer plugins install --path` generates for us from the downloaded binary.
-# `set -e` ensures a failed download/install aborts the build instead of
+# Each zip is verified against the release's published _SHA256SUMS file, so a
+# truncated or corrupted download fails here with a clear error.
+# `set -e` ensures a failed download/verify/install aborts the build instead of
 # silently producing (and later pushing) an image missing a plugin.
-RUN set -e; \
-    mkdir -p /tmp/plugin-extract; \
-    jq -c '.plugins[]' PLUGINS | while read i; do \
-    name=$(echo $i | jq -r '.name'); \
-    version=$(echo $i | jq -r '.version'); \
-    source=$(echo $i | jq -r '.source'); \
-    shortname=$(echo $name | sed 's/^packer-plugin-//'); \
-    hostnamespace=$(echo $source | sed -e 's#https://##' -e "s#/${name}\$##"); \
-    echo "Fetching ${name} ${version} for ${TARGETOS}/${TARGETARCH}..."; \
-    curl -fL --connect-timeout 15 --max-time 120 --retry 5 --retry-delay 5 -o ${name}_${version}_x5.0_${TARGETOS}_${TARGETARCH}.zip ${source}/releases/download/${version}/${name}_${version}_x5.0_${TARGETOS}_${TARGETARCH}.zip; \
-    unzip -o ${name}_${version}_x5.0_${TARGETOS}_${TARGETARCH}.zip -d /tmp/plugin-extract; \
-    packer plugins install --path /tmp/plugin-extract/${name}_${version}_x5.0_${TARGETOS}_${TARGETARCH} ${hostnamespace}/${shortname}; \
-    done; \
-    rm -rf /tmp/plugin-extract
+RUN <<"EOF"
+set -e
+mkdir -p /tmp/plugin-extract
+jq -c '.plugins[]' PLUGINS > /tmp/plugins.jsonl
+while read -r i; do
+  name=$(echo "$i" | jq -r '.name')
+  version=$(echo "$i" | jq -r '.version')
+  source=$(echo "$i" | jq -r '.source')
+  shortname=$(echo "$name" | sed 's/^packer-plugin-//')
+  hostnamespace=$(echo "$source" | sed -e 's#https://##' -e "s#/${name}\$##")
+  base="${name}_${version}_x5.0_${TARGETOS}_${TARGETARCH}"
+  sums="${name}_${version}_SHA256SUMS"
+  echo "Fetching ${name} ${version} for ${TARGETOS}/${TARGETARCH}..."
+  curl $CURL_OPTS -o "${base}.zip" "${source}/releases/download/${version}/${base}.zip"
+  curl $CURL_OPTS -o "${sums}" "${source}/releases/download/${version}/${sums}"
+  grep " ${base}.zip\$" "${sums}" | sha256sum -c -
+  unzip -o "${base}.zip" -d /tmp/plugin-extract
+  packer plugins install --path "/tmp/plugin-extract/${base}" "${hostnamespace}/${shortname}"
+  rm -f "${base}.zip" "${sums}"
+done < /tmp/plugins.jsonl
+rm -rf /tmp/plugin-extract /tmp/plugins.jsonl
+EOF
 
 # Copy binary files for Packer and plugins
 FROM base

@@ -21,6 +21,13 @@ default:
   image: docker:latest
   services:
     - name: docker:dind
+      # Lower the MTU of dind's internal bridge (docker0, default 1500) so
+      # build containers don't send packets larger than the runner's own
+      # network can carry. Without this, full-size packets - such as the
+      # ~1.5 KB TLS ClientHello OpenSSL sends with its post-quantum key
+      # share - can be silently dropped, stalling the TLS handshake with
+      # github.com during plugin downloads.
+      command: ["--mtu=1400"]
 
 before_script:
   - apk add -q git jq
@@ -32,6 +39,9 @@ before_script:
       sleep 5
     done
   - docker info
+  # Log the job's own network MTU, for comparison with the dind --mtu value
+  # set on the service above (which must not exceed it).
+  - 'echo "Job container MTU: $(cat /sys/class/net/eth0/mtu 2>/dev/null || echo unknown)"'
   # Retry wrapper for flaky network operations (e.g. registry pushes), which
   # have no built-in retry of their own, unlike curl.
   - |
